@@ -1,0 +1,8 @@
+{
+  "name": "Varis FF Simulator",
+  "description": "3D Battle Royale & Clash Squad tactical shooter simulator with intro sequence, Gmail ID profile persistence, 3D lobby, parachute drop, gloo walls, and Booyah combat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
