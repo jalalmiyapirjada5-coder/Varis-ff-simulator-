@@ -149,15 +149,23 @@ export const IntroAndLogin: React.FC<IntroAndLoginProps> = ({
 
       const afterDraw = (cb: () => void) => {
         const gl = renderer.getContext() as WebGL2RenderingContext;
+        if (!gl || gl.isContextLost?.() || typeof gl.fenceSync !== 'function') {
+          frameId = window.setTimeout(cb, 80);
+          return;
+        }
         const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (!sync) {
+          frameId = window.setTimeout(cb, 80);
+          return;
+        }
         gl.flush();
         const poll = () => {
-          if (!alive) return;
-          const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+          if (!alive || gl.isContextLost?.()) return;
+          const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
           if (state === gl.UNSIGNALED) {
             frameId = window.setTimeout(poll, 5);
           } else {
-            if (sync) gl.deleteSync(sync);
+            gl.deleteSync(sync);
             frameId = window.setTimeout(cb, 80);
           }
         };

@@ -187,6 +187,7 @@ export class BattleEngine {
   private fireHeld = false;
   private touchMove = new THREE.Vector2(0, 0);
   private pointerLocked = false;
+  private pointerLockFailed = false;
   private draggingLook = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
@@ -590,14 +591,43 @@ export class BattleEngine {
   // Public actions callable from React HUD
   public setPaused(p: boolean): void {
     this.paused = p;
-    if (p && document.pointerLockElement === this.renderer.domElement) {
-      document.exitPointerLock();
+    try {
+      if (p && document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // ignore pointer lock exit errors in restricted iframes
     }
   }
 
   public requestLock(): void {
-    if (this.phase === 'buy_phase' || this.phase === 'victory' || this.phase === 'defeat') return;
-    this.renderer.domElement.requestPointerLock?.();
+    if (
+      this.pointerLockFailed ||
+      this.phase === 'buy_phase' ||
+      this.phase === 'victory' ||
+      this.phase === 'defeat'
+    ) {
+      return;
+    }
+    const el = this.renderer.domElement as HTMLCanvasElement & {
+      requestPointerLock?: () => Promise<void> | void;
+    };
+    if (typeof el.requestPointerLock !== 'function') {
+      this.pointerLockFailed = true;
+      return;
+    }
+    try {
+      const res = el.requestPointerLock();
+      if (res && typeof (res as Promise<void>).catch === 'function') {
+        (res as Promise<void>).catch(() => {
+          this.pointerLockFailed = true;
+          this.pointerLocked = false;
+        });
+      }
+    } catch {
+      this.pointerLockFailed = true;
+      this.pointerLocked = false;
+    }
   }
 
   public jumpFromPlane(): void {
@@ -815,6 +845,11 @@ export class BattleEngine {
     this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
   };
 
+  private onPointerLockError = () => {
+    this.pointerLockFailed = true;
+    this.pointerLocked = false;
+  };
+
   private onResize = () => {
     if (!this.container) return;
     this.camera.aspect = this.container.clientWidth / this.container.clientHeight;
@@ -829,6 +864,7 @@ export class BattleEngine {
     window.addEventListener('blur', this.onWindowBlur);
     window.addEventListener('resize', this.onResize);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('pointerlockerror', this.onPointerLockError);
     dom.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('mousemove', this.onMouseMove);
@@ -838,15 +874,23 @@ export class BattleEngine {
   private startLoop(): void {
     const afterDraw = (cb: () => void) => {
       const gl = this.renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || gl.isContextLost?.() || typeof gl.fenceSync !== 'function') {
+        this.frameId = window.setTimeout(cb, 80);
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (!sync) {
+        this.frameId = window.setTimeout(cb, 80);
+        return;
+      }
       gl.flush();
       const poll = () => {
-        if (!this.alive) return;
-        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (!this.alive || gl.isContextLost?.()) return;
+        const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
           this.frameId = window.setTimeout(poll, 5);
         } else {
-          if (sync) gl.deleteSync(sync);
+          gl.deleteSync(sync);
           this.frameId = window.setTimeout(cb, 80);
         }
       };
@@ -1573,8 +1617,12 @@ export class BattleEngine {
     if (this.matchEnded) return;
     this.matchEnded = true;
     this.phase = booyah ? 'victory' : 'defeat';
-    if (document.pointerLockElement === this.renderer.domElement) {
-      document.exitPointerLock();
+    try {
+      if (document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // ignore
     }
     if (booyah) soundEngine.playBooyah();
     else soundEngine.playDefeat();
@@ -1795,14 +1843,19 @@ export class BattleEngine {
     this.alive = false;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
-    if (document.pointerLockElement === this.renderer.domElement) {
-      document.exitPointerLock();
+    try {
+      if (document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // ignore
     }
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     window.removeEventListener('resize', this.onResize);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('pointerlockerror', this.onPointerLockError);
     this.renderer.domElement.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('mousemove', this.onMouseMove);
